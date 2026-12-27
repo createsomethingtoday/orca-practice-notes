@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tasting Follow-Up Board · Lab 10 (Blood + Wasm)</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="top">
+      <div>
+        <p class="eyebrow">Orca from A to Z · Chapter 10 · Pure Blood + WebAssembly</p>
+        <h1>Tasting Follow-Up Board</h1>
+      </div>
+      <span class="badge-local">Local practice preview — nothing is sent</span>
+    </header>
+
+    <section class="controls" aria-label="Meeting notes input">
+      <div class="controls__bar">
+        <label for="notes">Source meeting notes</label>
+        <div class="presets">
+          <button type="button" id="preset-canonical">Canonical tasting notes</button>
+          <button type="button" id="preset-hesitant">“Jo might…” variant</button>
+        </div>
+      </div>
+      <textarea id="notes" rows="3">Monday planning. Jo will send the revised menu on Thursday. We still need a room. Sam suggested Friday for the tasting. No date agreed. Jo will send the revised menu on Thursday.</textarea>
+    </section>
+
+    <section id="board" aria-live="polite">
+      <p class="loading">Loading Blood WebAssembly engine…</p>
+    </section>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

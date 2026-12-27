@@ -1,2 +1,6 @@
 .DS_Store
 Thumbs.db
+lab-10/.env
+lab-10/.env.*
+!lab-10/.env.example
+lab-10/blood/.blood/

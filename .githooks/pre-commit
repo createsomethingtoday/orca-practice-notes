@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Only run when staged changes touch lab-10/, so main-branch prose worktrees stay unaffected.
+staged="$(git diff --cached --name-only)"
+if ! printf '%s\n' "$staged" | grep -q '^lab-10/'; then
+  exit 0
+fi
+
+if printf '%s\n' "$staged" | grep -q '^lab-10/blood/board\.blood$'; then
+  if git show :lab-10/blood/board.blood | grep -q 'FIXME'; then
+    echo "pre-commit: lab-10/blood/board.blood still contains a FIXME marker. Fix the planted bug and remove FIXME before committing." >&2
+    exit 1
+  fi
+fi
+
+if command -v blood >/dev/null 2>&1; then
+  echo "pre-commit: running blood test in lab-10/blood..."
+  (cd lab-10/blood && blood test)
+else
+  echo "pre-commit: blood CLI not found on PATH; install blood to run lab-10/blood tests." >&2
+  exit 1
+fi

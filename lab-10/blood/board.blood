@@ -1,0 +1,370 @@
+namespace tasting_board.board
+
+@derive(std.Json)
+pub struct Item {
+    status: str,
+    summary: str,
+    owner: str,
+    due: str,
+    source: str
+}
+
+priv fn ascii_lower(s: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let ch = s.byte(i)
+        if ch >= 65 && ch <= 90 {
+            b.push_byte(ch + 32)
+        } else {
+            b.push_byte(ch)
+        }
+    }
+    try { b.to_str()? } catch { std.Malformed { .. } => s.clone() }
+}
+
+priv fn cap_first(s: str) -> str {
+    if s.is_empty() { return s.clone() }
+    let first = s.byte(0)
+    if first >= 97 && first <= 122 {
+        let b = std.bytes.Bytes.with_capacity(s.len())
+        b.push_byte(first - 32)
+        for i in 1..s.len() {
+            b.push_byte(s.byte(i))
+        }
+        return try { b.to_str()? } catch { std.Malformed { .. } => s.clone() }
+    }
+    s.clone()
+}
+
+priv fn escape_html(s: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(s.len() + 16)
+    for i in 0..s.len() {
+        let ch = s.byte(i)
+        if ch == 38 {
+            b.push_str("&amp;")
+        } else if ch == 60 {
+            b.push_str("&lt;")
+        } else if ch == 62 {
+            b.push_str("&gt;")
+        } else if ch == 34 {
+            b.push_str("&quot;")
+        } else if ch == 39 {
+            b.push_str("&#39;")
+        } else {
+            b.push_byte(ch)
+        }
+    }
+    try { b.to_str()? } catch { std.Malformed { .. } => "" }
+}
+
+priv fn is_alpha(ch: u8) -> bool {
+    (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122)
+}
+
+priv fn is_upper(ch: u8) -> bool {
+    ch >= 65 && ch <= 90
+}
+
+priv fn split_sentences(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let ch = text.byte(i)
+        if ch == 46 || ch == 33 || ch == 63 || ch == 10 || ch == 13 {
+            if ch == 46 || ch == 33 || ch == 63 {
+                cur.push_byte(ch)
+            }
+            let piece = try { cur.to_str()? } catch { std.Malformed { .. } => "" }
+            let trimmed = piece.trim()
+            if !trimmed.is_empty() {
+                out.push(trimmed.clone())
+            }
+            cur.clear()
+        } else {
+            cur.push_byte(ch)
+        }
+    }
+    let tail = try { cur.to_str()? } catch { std.Malformed { .. } => "" }
+    let trimmed_tail = tail.trim()
+    if !trimmed_tail.is_empty() {
+        out.push(trimmed_tail.clone())
+    }
+    out
+}
+
+priv fn strip_trailing_punct(s: str) -> str {
+    let end = s.len()
+    while end > 0 {
+        let ch = s.byte(end - 1)
+        if ch == 46 || ch == 33 || ch == 63 || ch == 32 {
+            end = end - 1
+        } else {
+            break
+        }
+    }
+    let b = std.bytes.Bytes.with_capacity(end)
+    for i in 0..end {
+        b.push_byte(s.byte(i))
+    }
+    try { b.to_str()? } catch { std.Malformed { .. } => s.clone() }
+}
+
+priv fn find_day(lower: str) -> str {
+    if lower.contains("monday") { return "Monday" }
+    if lower.contains("tuesday") { return "Tuesday" }
+    if lower.contains("wednesday") { return "Wednesday" }
+    if lower.contains("thursday") { return "Thursday" }
+    if lower.contains("friday") { return "Friday" }
+    if lower.contains("saturday") { return "Saturday" }
+    if lower.contains("sunday") { return "Sunday" }
+    "unknown"
+}
+
+priv fn is_stop_word(lower_word: str) -> bool {
+    lower_word == "we" || lower_word == "i" || lower_word == "no" || lower_word == "the" ||
+    lower_word == "this" || lower_word == "that" || lower_word == "there" || lower_word == "it" ||
+    lower_word == "monday" || lower_word == "tuesday" || lower_word == "wednesday" ||
+    lower_word == "thursday" || lower_word == "friday" || lower_word == "saturday" ||
+    lower_word == "sunday" || lower_word == "gallery" || lower_word == "team" || lower_word == "someone"
+}
+
+priv fn first_word(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let ch = s.byte(i)
+        if is_alpha(ch) {
+            b.push_byte(ch)
+        } else if !b.is_empty() {
+            break
+        }
+    }
+    try { b.to_str()? } catch { std.Malformed { .. } => "" }
+}
+
+priv fn find_owner(sentence: str) -> str {
+    let w = first_word(sentence)
+    if w.len() >= 2 && is_upper(w.byte(0)) && !is_stop_word(ascii_lower(w)) {
+        return w
+    }
+    "unknown"
+}
+
+priv fn make_summary(sentence: str, owner: str, due: str) -> str {
+    let clean = strip_trailing_punct(sentence)
+    if owner != "unknown" {
+        let prefix = "${owner} will "
+        if clean.starts_with(prefix) {
+            let rest = std.bytes.Bytes.new()
+            for i in prefix.len()..clean.len() {
+                rest.push_byte(clean.byte(i))
+            }
+            clean = cap_first(try { rest.to_str()? } catch { std.Malformed { .. } => clean.clone() })
+        }
+    }
+    if due != "unknown" {
+        let on_day = " on ${due}"
+        let by_day = " by ${due}"
+        if clean.ends_with(on_day) {
+            let keep = clean.len() - on_day.len()
+            let b = std.bytes.Bytes.with_capacity(keep)
+            for i in 0..keep { b.push_byte(clean.byte(i)) }
+            clean = try { b.to_str()? } catch { std.Malformed { .. } => clean.clone() }
+        } else if clean.ends_with(by_day) {
+            let keep = clean.len() - by_day.len()
+            let b = std.bytes.Bytes.with_capacity(keep)
+            for i in 0..keep { b.push_byte(clean.byte(i)) }
+            clean = try { b.to_str()? } catch { std.Malformed { .. } => clean.clone() }
+        }
+    }
+    clean
+}
+
+priv fn is_open_question(lower: str) -> bool {
+    lower.contains("need ") || lower.contains("needs ") || lower.contains("?") ||
+    lower.contains("who ") || lower.contains("tbd") || lower.contains("missing") ||
+    lower.contains("unassigned") || lower.contains("unknown")
+}
+
+pub fn parse_notes(text: str) -> Vec<Item> {
+    let sentences = split_sentences(text)
+    let items: Vec<Item> = []
+
+    for i in 0..sentences.len() {
+        let source = sentences[i].clone()
+        let lower = ascii_lower(source)
+        let owner = find_owner(source)
+        let due = find_day(lower)
+
+        // FIXME: Suggestions ("suggested") and hedges ("might") should never become confirmed commitments.
+        // FIXME: Repeated identical commitments should be deduplicated so each action appears once.
+        if owner != "unknown" && due != "unknown" {
+            items.push(Item {
+                status: "confirmed",
+                summary: make_summary(source, owner, due),
+                owner: owner,
+                due: due,
+                source: source
+            })
+        } else if is_open_question(lower) {
+            items.push(Item {
+                status: "open",
+                summary: strip_trailing_punct(source),
+                owner: "unknown",
+                due: "unknown",
+                source: source
+            })
+        }
+    }
+
+    items
+}
+
+priv fn is_unknown(value: str) -> bool {
+    let v = ascii_lower(value.trim())
+    v.is_empty() || v == "unknown"
+}
+
+priv fn push_pill(mut out: std.bytes.Bytes, label: str, field: str, value: str) {
+    let unknown = is_unknown(value)
+    if unknown {
+        out.push_str("<span class=\"tb-pill tb-pill--unknown\" data-field=\"")
+        out.push_str(field)
+        out.push_str("\" data-unknown=\"true\"><span class=\"tb-pill-label\">")
+        out.push_str(label)
+        out.push_str(": </span><strong>? Unknown</strong></span>")
+    } else {
+        out.push_str("<span class=\"tb-pill\" data-field=\"")
+        out.push_str(field)
+        out.push_str("\"><span class=\"tb-pill-label\">")
+        out.push_str(label)
+        out.push_str(": </span><strong>")
+        out.push_str(escape_html(value))
+        out.push_str("</strong></span>")
+    }
+}
+
+priv fn push_column(
+    mut out: std.bytes.Bytes,
+    items: Vec<Item>,
+    status: str,
+    mark: str,
+    title: str,
+    empty_msg: str,
+    unassigned_only: bool
+) {
+    let total_in_col: u64 = 0
+    let visible_in_col: u64 = 0
+    for i in 0..items.len() {
+        if items[i].status == status {
+            total_in_col = total_in_col + 1
+            if !unassigned_only || is_unknown(items[i].owner) {
+                visible_in_col = visible_in_col + 1
+            }
+        }
+    }
+
+    out.push_str("<section class=\"tb-col tb-col--")
+    out.push_str(status)
+    out.push_str("\" data-status=\"")
+    out.push_str(status)
+    out.push_str("\"><h3>")
+    out.push_str(mark)
+    out.push_str(" ")
+    out.push_str(title)
+    out.push_str(" <span class=\"tb-count\">(")
+    out.push_u64(visible_in_col)
+    out.push_str(")</span></h3>")
+
+    if total_in_col == 0 {
+        out.push_str("<p class=\"tb-empty\">")
+        out.push_str(empty_msg)
+        out.push_str("</p>")
+    } else if visible_in_col == 0 {
+        out.push_str("<p class=\"tb-empty tb-empty--filtered\">No unassigned items in this column.</p>")
+    } else {
+        out.push_str("<ul class=\"tb-cards\">")
+        for i in 0..items.len() {
+            let item = items[i]
+            if item.status != status { continue }
+            if unassigned_only && !is_unknown(item.owner) { continue }
+            out.push_str("<li class=\"tb-card\"><p class=\"tb-summary\">")
+            out.push_str(escape_html(item.summary))
+            out.push_str("</p><div class=\"tb-meta\">")
+            push_pill(mut out, "Owner", "owner", item.owner)
+            push_pill(mut out, "Due", "due", item.due)
+            out.push_str("</div><blockquote class=\"tb-source\">&#8220;")
+            out.push_str(escape_html(item.source))
+            out.push_str("&#8221;</blockquote></li>")
+        }
+        out.push_str("</ul>")
+    }
+    out.push_str("</section>")
+}
+
+pub fn render_board_html(text: str, unassigned_only: bool) -> str {
+    let items = parse_notes(text)
+    let out = std.bytes.Bytes.with_capacity(2048)
+    out.push_str("<div class=\"tb-grid\" data-filter-unassigned=\"")
+    if unassigned_only { out.push_str("true") } else { out.push_str("false") }
+    out.push_str("\">")
+    push_column(mut out, items, "confirmed", "&#10003;", "Confirmed", "No firm commitments found.", unassigned_only)
+    push_column(mut out, items, "suggestion", "~", "Suggestions", "No suggestions found.", unassigned_only)
+    push_column(mut out, items, "open", "?", "Open Questions", "No open questions.", unassigned_only)
+    out.push_str("</div>")
+    try { out.to_str()? } catch { std.Malformed { .. } => "" }
+}
+
+priv fn write_out_slice(s: str, mut out: [u8]) -> i32 {
+    let n = s.len()
+    if n > out.len() {
+        return -(n.to_i32() + 1)
+    }
+    for i in 0..n {
+        out[i] = s.byte(i)
+    }
+    n.to_i32()
+}
+
+@export("board_render_html")
+pub fn board_render_html(input: [u8], unassigned_only: u32, mut out: [u8]) -> i32 {
+    let text = try { std.text.from_utf8_slice(input)? } catch { std.Malformed { .. } => { return -1 } }
+    let html = render_board_html(text, unassigned_only != 0)
+    write_out_slice(html, mut out)
+}
+
+@export("board_parse_json")
+pub fn board_parse_json(input: [u8], mut out: [u8]) -> i32 {
+    let text = try { std.text.from_utf8_slice(input)? } catch { std.Malformed { .. } => { return -1 } }
+    let json = std.json.encode(parse_notes(text))
+    write_out_slice(json, mut out)
+}
+
+test "keeps open questions unassigned with source evidence" {
+    let items = parse_notes("We still need a room.")
+    assert items.len() == 1
+    assert items[0].status == "open"
+    assert items[0].owner == "unknown"
+    assert items[0].due == "unknown"
+    assert items[0].source == "We still need a room."
+}
+
+test "does not turn suggestions or hedges into firm commitments" {
+    let items = parse_notes("Sam suggested Friday for the tasting. No date agreed. Jo might send the menu Thursday.")
+    assert items.len() == 2
+    for i in 0..items.len() {
+        assert items[i].status != "confirmed"
+    }
+    assert items[0].status == "suggestion"
+    assert items[0].owner == "unknown"
+    assert items[1].status == "suggestion"
+    assert items[1].owner == "unknown"
+}
+
+test "deduplicates repeated commitments while keeping one source quote" {
+    let items = parse_notes("Monday planning. Jo will send the revised menu on Thursday. Jo will send the revised menu on Thursday.")
+    assert items.len() == 1
+    assert items[0].status == "confirmed"
+    assert items[0].owner == "Jo"
+    assert items[0].due == "Thursday"
+    assert items[0].source == "Jo will send the revised menu on Thursday."
+}

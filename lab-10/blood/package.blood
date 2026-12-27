@@ -1,0 +1,7 @@
+Package {
+    name: "tasting_board"
+    version: "0.1.0"
+    src: "."
+    entry: "tasting_board.board"
+    ffi: Ffi { symbols: ["board_render_html", "board_parse_json"] }
+}
